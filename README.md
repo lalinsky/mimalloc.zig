@@ -1,0 +1,109 @@
+[mimalloc](https://github.com/microsoft/mimalloc) for Zig, as a `std.mem.Allocator` and, optionally, as `malloc`.
+
+It builds mimalloc 3.7.1 from vendored sources with the Zig build system, so
+there is nothing to install and cross-compiling works, on every platform
+mimalloc supports: Linux (glibc and musl), macOS, Windows, the BSDs and WASI.
+
+## Installation
+
+Requires Zig 0.17.
+
+```sh
+zig fetch --save "git+https://github.com/lalinsky/mimalloc.zig"
+```
+
+```zig
+const mimalloc = b.dependency("mimalloc", .{ .target = target, .optimize = optimize });
+exe.root_module.addImport("mimalloc", mimalloc.module("mimalloc"));
+```
+
+## Usage
+
+```zig
+const mimalloc = @import("mimalloc");
+
+const gpa = mimalloc.allocator;
+const buf = try gpa.alloc(u8, 4096);
+defer gpa.free(buf);
+```
+
+`allocator` uses mimalloc's default heap and works from any thread.
+
+- `resize` succeeds in place up to the size mimalloc actually handed out,
+  which is the request rounded up to its size class (`usableSize` tells).
+- `remap` shrinks with realloc, which keeps a block that is still at least
+  half used and otherwise moves it to a smaller one. It grows only in place:
+  moving would be malloc, copy and free anyway, and the caller knows how
+  much of the old memory is in use and needs copying, where realloc copies
+  all of it. `ArrayList` copies only its items.
+
+### Heaps
+
+```zig
+var heap = try mimalloc.Heap.init();
+defer heap.deinit();
+const a = heap.allocator();
+```
+
+A `Heap` is a heap of its own, and `deinit` frees it with everything still
+in it. It is for allocations that die together, like
+`std.heap.ArenaAllocator`, but:
+
+- blocks can be freed and resized one at a time, and the memory is reused;
+- it is thread-safe: any thread can allocate from it and free into it;
+- its pages are separate from other heaps', so throwing it away does not
+  leave long-lived data fragmented.
+
+`deinitKeepingBlocks` frees the heap but moves the blocks still in it to the
+default heap instead, to be freed as usual. Blocks from any heap can be freed
+with any of this package's allocators, or with `free` in C.
+
+No other thread may use a heap while it is being deinitialized.
+
+### The rest
+
+`usableSize`, `goodSize`, `collect` and `version` wrap the mimalloc
+functions of the same name. The whole C API is in `mimalloc.c`.
+
+## Replacing malloc
+
+```zig
+const mimalloc = b.dependency("mimalloc", .{
+    .target = target,
+    .optimize = optimize,
+    .override = true,
+});
+exe.root_module.addImport("mimalloc", mimalloc.module("mimalloc"));
+```
+
+With `.override = true`, mimalloc also defines `malloc`, `free`, `calloc`,
+`realloc`, `posix_memalign`, `aligned_alloc`, `strdup` and the rest, and the
+program gets those instead of libc's. That covers C code linked into it,
+libc's own allocations, and `std.heap.c_allocator`. Nothing has to call the
+Zig API; importing the module is enough.
+
+- Linux and the BSDs: mimalloc's definitions take precedence over libc's,
+  whether it is linked statically (musl) or dynamically (glibc).
+- macOS: mimalloc becomes the default malloc zone, which libSystem's malloc
+  and free go through.
+- Windows: not supported, and the build stops with an error. Zig links the C
+  runtime as a DLL, which would keep allocating from its own heap.
+
+## Options
+
+| Option | Default | |
+|---|---|---|
+| `override` | `false` | Replace malloc, as above. |
+| `secure` | `false` | mimalloc's security mitigations: guard pages, randomized allocation, encoded free lists, double-free detection. Usually about 10% slower, per upstream. |
+| `debug` | `.off` | mimalloc's own assertions: `.assert`, `.internal` or `.full`. |
+
+mimalloc itself is always built optimized, even in Debug builds: a debug
+mimalloc is slow and there is nothing in it to step through when debugging
+your own code. To check the allocator, use `debug`. With `secure` or
+`debug`, blocks get padding to detect overflows, and `resize` then never
+succeeds.
+
+## License
+
+MIT for this wrapper. mimalloc is under the [MIT license](vendor/mimalloc/LICENSE),
+copyright Microsoft Corporation and Daan Leijen.
