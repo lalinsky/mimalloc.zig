@@ -16,6 +16,12 @@ pub fn build(b: *std.Build) void {
         // from its heap and then be freed by mimalloc.
         std.debug.panic("-Doverride is not supported on Windows", .{});
     }
+    if (override and @import("builtin").zig_version.order(.{ .major = 0, .minor = 17, .patch = 1 }) == .lt) {
+        // Zig 0.17.0 sends Zig code's calls to malloc and free to the libc
+        // implementation Zig bundles (for musl, when optimizing), while C code
+        // gets mimalloc's, so memory can be freed by the wrong allocator.
+        std.debug.panic("-Doverride needs Zig 0.17.1 or newer", .{});
+    }
 
     // mimalloc is built optimized even in Debug builds: a debug mimalloc is
     // slow and there is nothing in it to step through when debugging your

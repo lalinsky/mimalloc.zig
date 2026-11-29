@@ -6,7 +6,7 @@ mimalloc supports: Linux (glibc and musl), macOS, Windows, the BSDs and WASI.
 
 ## Installation
 
-Requires Zig 0.17.
+Requires Zig 0.17, and 0.17.1 for replacing malloc.
 
 ```sh
 zig fetch --save "git+https://github.com/lalinsky/mimalloc.zig"
@@ -86,6 +86,9 @@ Zig API; importing the module is enough.
   whether it is linked statically (musl) or dynamically (glibc).
 - macOS: mimalloc becomes the default malloc zone, which libSystem's malloc
   and free go through.
+- Zig 0.17.0: not supported, and the build stops with an error. With musl
+  and optimizations on, it sends Zig code's malloc and free calls to the
+  libc Zig bundles, not to mimalloc.
 - Windows: not supported, and the build stops with an error. Zig links the C
   runtime as a DLL, which would keep allocating from its own heap.
 

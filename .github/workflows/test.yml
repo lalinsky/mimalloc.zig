@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        zig_version: ['0.17.0']
+        zig_version: ['0.17.1']
         mode: [Debug, ReleaseSafe]
         override: [false, true]
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        zig_version: ['0.17.0']
+        zig_version: ['0.17.1']
         override: [false, true]
         target: [x86_64-linux-musl, x86-linux-musl, aarch64-linux-musl, arm-linux-musleabihf, riscv64-linux-musl, powerpc64le-linux-musl, s390x-linux-musl]
 
@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        zig_version: ['0.17.0']
+        zig_version: ['0.17.1']
         flags: ['-Dsecure=true', '-Ddebug=full', '-Dtarget=wasm32-wasi -Demit-test-bin', '-Dtarget=x86_64-freebsd -Demit-test-bin', '-Dtarget=x86_64-netbsd -Demit-test-bin']
 
     runs-on: ubuntu-24.04
