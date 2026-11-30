@@ -60,6 +60,33 @@ with any of this package's allocators, or with `free` in C.
 
 No other thread may use a heap while it is being deinitialized.
 
+### Tuning
+
+```zig
+pub fn main() !void {
+    mimalloc.configure(.{ .purge_delay = 0, .allow_thp = .off });
+    // ...
+}
+```
+
+`configure` sets mimalloc's runtime options; fields left `null` stay at
+their defaults or at what the `MIMALLOC_<NAME>` environment variables say.
+
+By default mimalloc favors speed over a small footprint: it returns freed
+memory to the OS only after about 4 seconds (`purge_delay` times
+`arena_purge_mult`), and on Linux never in pieces under 2 MiB, to keep
+transparent huge pages whole. It does so only while the program allocates
+or frees, with no thread of its own, so an idle program keeps what it has
+until it calls `collect`. To keep less:
+
+- `.purge_delay = 0` returns memory as soon as it is free;
+- `.allow_thp = .off` returns it in OS pages instead of 2 MiB;
+- `.page_full_retain = 0` keeps no empty pages in each thread's heap.
+
+Call `configure` first thing in `main`. With `override`, libc allocates
+before `main`, and the environment variables (`MIMALLOC_PURGE_DELAY=0`,
+`MIMALLOC_SHOW_STATS=1`) apply from the very start.
+
 ### The rest
 
 `usableSize`, `goodSize`, `collect` and `version` wrap the mimalloc

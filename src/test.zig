@@ -162,3 +162,36 @@ test "malloc is mimalloc's with -Doverride" {
     const q = mimalloc.c.mi_malloc(100);
     std.c.free(q);
 }
+
+test "configure" {
+    const c = mimalloc.c;
+    const before = c.mi_option_get(c.mi_option_page_full_retain);
+    const old_delay = c.mi_option_get(c.mi_option_purge_delay);
+    const old_thp = c.mi_option_get(c.mi_option_allow_thp);
+    const old_min = c.mi_option_get(c.mi_option_arena_purge_min_size);
+    const old_stats = c.mi_option_get(c.mi_option_show_stats);
+    defer {
+        c.mi_option_set(c.mi_option_purge_delay, old_delay);
+        c.mi_option_set(c.mi_option_allow_thp, old_thp);
+        c.mi_option_set(c.mi_option_arena_purge_min_size, old_min);
+        c.mi_option_set(c.mi_option_show_stats, old_stats);
+    }
+
+    mimalloc.configure(.{
+        .purge_delay = 0,
+        .allow_thp = .off,
+        .arena_purge_min_size = 2 * 1024 * 1024 + 1,
+        .show_stats = false,
+    });
+    try testing.expectEqual(0, c.mi_option_get(c.mi_option_purge_delay));
+    try testing.expectEqual(0, c.mi_option_get(c.mi_option_allow_thp));
+    // Sizes are set in KiB, rounded up.
+    try testing.expectEqual(2 * 1024 * 1024 + 1024, c.mi_option_get_size(c.mi_option_arena_purge_min_size));
+    try testing.expect(!c.mi_option_is_enabled(c.mi_option_show_stats));
+    // Left alone.
+    try testing.expectEqual(before, c.mi_option_get(c.mi_option_page_full_retain));
+
+    const p = try mimalloc.allocator.alloc(u8, 1 << 20);
+    mimalloc.allocator.free(p);
+    mimalloc.collect(false);
+}

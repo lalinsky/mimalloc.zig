@@ -160,6 +160,106 @@ pub fn collect(force: bool) void {
     c.mi_collect(force);
 }
 
+/// mimalloc's runtime options, for `configure`. Each field is the option of
+/// the same name, and `null` leaves it as it is: at its default, or as set
+/// by the `MIMALLOC_<NAME>` environment variable.
+///
+/// For a smaller footprint, at some cost in speed:
+///
+/// ```zig
+/// mimalloc.configure(.{ .purge_delay = 0, .allow_thp = .off, .page_full_retain = 0 });
+/// ```
+pub const Options = struct {
+    /// Milliseconds to wait before returning freed memory to the OS: 0 does
+    /// it immediately, -1 never. Default 1000.
+    purge_delay: ?i32 = null,
+    /// `purge_delay` is multiplied by this for memory in arenas, which is
+    /// most of it. Default 4.
+    arena_purge_mult: ?u32 = null,
+    /// Returning memory to the OS decommits it, so the process's resident
+    /// size goes down. With false it is only reset (`MADV_FREE`), which the
+    /// OS reclaims when it needs to. Default true.
+    purge_decommits: ?bool = null,
+    /// The smallest free range returned to the OS, in bytes. Default the OS
+    /// page size, or 2 MiB with `allow_thp = .on_no_split`.
+    arena_purge_min_size: ?usize = null,
+    /// Free ranges larger than this, in bytes, are returned to the OS
+    /// immediately, ignoring `purge_delay`. Default 32 MiB on 64-bit.
+    arena_purge_immediate_size: ?usize = null,
+    /// Empty pages each thread keeps per size class instead of giving them
+    /// back to the arenas; -1 keeps them all. Default 2.
+    page_full_retain: ?i32 = null,
+    /// Transparent huge pages, on Linux. Default `.on_no_split`, which never
+    /// returns less than 2 MiB to the OS to keep them whole.
+    allow_thp: ?Thp = null,
+    /// Use large (2 or 4 MiB) OS pages. Default false.
+    allow_large_os_pages: ?bool = null,
+    /// Commit arena memory when it is reserved rather than when it is used.
+    /// Default `.if_overcommit`.
+    arena_eager_commit: ?Commit = null,
+    /// Commit page memory only as it is used. Default false.
+    page_commit_on_demand: ?bool = null,
+    /// How much address space each new arena reserves, in bytes. Default
+    /// 1 GiB on 64-bit.
+    arena_reserve: ?usize = null,
+    /// Use at most this many NUMA nodes; 0 uses all. Default 0.
+    use_numa_nodes: ?u32 = null,
+    /// Also collect a thread's heap after this many allocations that miss
+    /// the fast path. Default 10000.
+    generic_collect: ?u32 = null,
+    /// Print statistics when the process exits. Default false.
+    show_stats: ?bool = null,
+    /// Print error messages. Default false (true with `debug`).
+    show_errors: ?bool = null,
+    /// Print verbose messages. Default false.
+    verbose: ?bool = null,
+    /// Print at most this many errors. Default 32.
+    max_errors: ?u32 = null,
+    /// Print at most this many warnings. Default 32.
+    max_warnings: ?u32 = null,
+
+    pub const Thp = enum(u2) {
+        off = 0,
+        on = 1,
+        /// As `on`, and avoid splitting huge pages when returning memory.
+        on_no_split = 2,
+    };
+
+    pub const Commit = enum(u2) {
+        off = 0,
+        on = 1,
+        /// On OSes that overcommit, like Linux.
+        if_overcommit = 2,
+    };
+};
+
+/// Sets mimalloc's runtime options, those that are not `null` in `options`.
+///
+/// Call it first thing in `main`. Most options are read as they are used,
+/// but `page_full_retain` is read when a thread's heap is created, and
+/// `allow_thp = .off` stops huge pages only for memory allocated after.
+/// With `-Doverride`, libc allocates before `main`; the environment
+/// variables (`MIMALLOC_PURGE_DELAY=0` and so on) apply from the start.
+pub fn configure(options: Options) void {
+    const info = @typeInfo(Options).@"struct";
+    inline for (info.field_names) |name| {
+        if (@field(options, name)) |value| {
+            const option = @field(c, "mi_option_" ++ name);
+            const T = @TypeOf(value);
+            const long: c_long = switch (@typeInfo(T)) {
+                .bool => @intFromBool(value),
+                .@"enum" => @backingInt(value),
+                // Sizes are in KiB in mimalloc.
+                else => if (T == usize)
+                    @intCast(@min(std.math.divCeil(usize, value, 1024) catch unreachable, std.math.maxInt(c_long)))
+                else
+                    @intCast(value),
+            };
+            c.mi_option_set(option, long);
+        }
+    }
+}
+
 /// The version of the mimalloc built in, as `major * 10000 + minor * 100 + patch`.
 pub fn version() u32 {
     return @intCast(c.mi_version());
