@@ -98,8 +98,9 @@ pub fn build(b: *std.Build) void {
         .root_module = c_mod,
     });
 
+    // The statistics header includes mimalloc.h, so this is the whole API.
     const translate_c = b.addTranslateC(.{
-        .root_source_file = b.path("vendor/mimalloc/include/mimalloc.h"),
+        .root_source_file = b.path("vendor/mimalloc/include/mimalloc-stats.h"),
         .target = target,
         .optimize = optimize,
     });

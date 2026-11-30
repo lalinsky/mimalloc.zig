@@ -195,3 +195,42 @@ test "configure" {
     mimalloc.allocator.free(p);
     mimalloc.collect(false);
 }
+
+test "stats" {
+    const before = mimalloc.stats();
+    const buf = try mimalloc.allocator.alloc(u8, 100_000);
+    defer mimalloc.allocator.free(buf);
+    // Counted per page, until collected.
+    mimalloc.collect(false);
+    const after = mimalloc.stats();
+    try testing.expect(after.malloc_count.total > before.malloc_count.total);
+    try testing.expect(after.allocated.current >= before.allocated.current + 100_000);
+    try testing.expect(after.committed.current >= after.allocated.current);
+    try testing.expect(after.reserved.current >= after.committed.current);
+    try testing.expect(after.threads.current >= 1);
+
+    var in_bins: i64 = 0;
+    for (after.malloc_bins) |b| in_bins += b.current;
+    try testing.expect(in_bins > 0);
+    try testing.expect(mimalloc.binSize(1) > 0);
+    try testing.expect(mimalloc.binSize(10) > mimalloc.binSize(1));
+}
+
+test "Heap.stats" {
+    var heap = try mimalloc.Heap.init();
+    defer heap.deinit();
+    try testing.expectEqual(0, heap.stats().allocated.current);
+    const a = heap.allocator();
+    const buf = try a.alloc(u8, 1000);
+    defer a.free(buf);
+    heap.collect(false);
+    const s = heap.stats();
+    try testing.expect(s.allocated.current >= 1000);
+    try testing.expectEqual(1, s.malloc_count.total);
+}
+
+test "processInfo" {
+    const info = mimalloc.processInfo();
+    if (info.peak_rss) |peak| try testing.expect(peak > 0);
+    if (info.current_rss) |rss| try testing.expect(rss > 0);
+}

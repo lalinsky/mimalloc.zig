@@ -87,6 +87,31 @@ Call `configure` first thing in `main`. With `override`, libc allocates
 before `main`, and the environment variables (`MIMALLOC_PURGE_DELAY=0`,
 `MIMALLOC_SHOW_STATS=1`) apply from the very start.
 
+### Statistics
+
+```zig
+const s = mimalloc.stats();
+// s.allocated.current: bytes in live blocks
+// s.committed.current: bytes mimalloc holds from the OS
+// s.malloc_count.total, s.free_count.total, s.purged.total, ...
+const info = mimalloc.processInfo();
+// info.peak_rss, info.user_ms, ...
+```
+
+`stats` is mimalloc's statistics for the whole process, `Heap.stats` for one
+heap, as mimalloc's own `mi_stats_t`: gauges with current, peak and total
+values, counters with a total, and allocations by size class. The gap between `committed` and `allocated` is memory mimalloc
+keeps cached.
+
+Allocations and frees are counted in batches, per page and then per thread,
+so those figures lag behind and are for trends; `collect(false)` brings the
+calling thread's up to date. What mimalloc gets from and returns to the OS
+is counted as it happens.
+
+`processInfo` is what the OS reports: CPU time, peak RSS and page faults, and
+current RSS on macOS and Windows only. A field the OS does not report is
+`null`.
+
 ### The rest
 
 `usableSize`, `goodSize`, `collect` and `version` wrap the mimalloc

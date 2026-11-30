@@ -135,6 +135,14 @@ pub const Heap = struct {
         return c.mi_heap_contains(self.ptr, ptr);
     }
 
+    /// Statistics for this heap alone. The counts lag behind as described
+    /// at `Stats`; `collect(false)` first brings this thread's up to date.
+    pub fn stats(self: Heap) Stats {
+        var s = statsHeader();
+        std.debug.assert(c.mi_heap_stats_get(self.ptr, &s));
+        return s;
+    }
+
     /// Returns the heap's free memory to the OS where it can. `force` also
     /// goes through memory that mimalloc keeps around for reuse.
     pub fn collect(self: Heap, force: bool) void {
@@ -217,6 +225,10 @@ pub const Options = struct {
     max_errors: ?u32 = null,
     /// Print at most this many warnings. Default 32.
     max_warnings: ?u32 = null,
+    /// Each thread counts its own statistics and adds them to the totals
+    /// `stats` reads once this many bytes have been allocated or freed, and
+    /// when it collects or exits; 0 only then. Default 4 MiB.
+    stats_merge_threshold: ?usize = null,
 
     pub const Thp = enum(u2) {
         off = 0,
@@ -249,15 +261,97 @@ pub fn configure(options: Options) void {
             const long: c_long = switch (@typeInfo(T)) {
                 .bool => @intFromBool(value),
                 .@"enum" => @backingInt(value),
-                // Sizes are in KiB in mimalloc.
-                else => if (T == usize)
-                    @intCast(@min(std.math.divCeil(usize, value, 1024) catch unreachable, std.math.maxInt(c_long)))
-                else
-                    @intCast(value),
+                else => if (T == usize) size: {
+                    // mimalloc keeps most sizes in KiB, to fit in a long.
+                    const in_kib = comptime !std.mem.eql(u8, name, "stats_merge_threshold");
+                    const n = if (in_kib) std.math.divCeil(usize, value, 1024) catch unreachable else value;
+                    break :size @intCast(@min(n, std.math.maxInt(c_long)));
+                } else @intCast(value),
             };
             c.mi_option_set(option, long);
         }
     }
+}
+
+/// mimalloc's statistics, as `mimalloc-stats.h` defines them.
+///
+/// Gauges (`allocated`, `committed`, `reserved`, `pages`, `threads`, ...)
+/// have `current`, `peak` and `total` since the process started; counters
+/// (`malloc_count`, `free_count`, `freed`, `purged`, `mmap_calls`, ...) have
+/// only `total`. `malloc_bins` and `page_bins` are by size class, which
+/// `binSize` gives the block size of. Some fields are mimalloc's internals,
+/// and the `segments` ones are always zero in mimalloc 3.
+///
+/// Allocations and frees (`allocated`, `malloc_count`, `free_count`,
+/// `freed`, the bins) are counted in batches, which keeps them cheap:
+///
+/// - each page counts its own, and adds them to its thread's counts when it
+///   fills up, gets emptied or is collected;
+/// - each thread adds its counts to the shared ones every 4 MiB allocated
+///   or freed (`stats_merge_threshold` in `Options`), and when it collects
+///   or exits. The thread reading the statistics adds its own first.
+///
+/// So these lag behind, by more for small and recent activity, and are for
+/// trends. `collect(false)` first brings the calling thread's up to date.
+/// Memory mimalloc gets from and returns to the OS (`reserved`,
+/// `committed`, `purged`, the calls) is counted as it happens.
+pub const Stats = c.mi_stats_t;
+
+fn statsHeader() Stats {
+    return .{ .size = @sizeOf(Stats), .version = c.MI_STAT_VERSION };
+}
+
+/// mimalloc's statistics for the whole process: all heaps together.
+pub fn stats() Stats {
+    var s = statsHeader();
+    std.debug.assert(c.mi_stats_get(&s));
+    return s;
+}
+
+/// The largest block size in size class `bin` of `Stats.malloc_bins` and
+/// `Stats.page_bins`.
+pub fn binSize(bin: usize) usize {
+    return c.mi_stats_get_bin_size(bin);
+}
+
+/// What the OS reports about the process. A field is `null` where the OS
+/// does not tell.
+pub const ProcessInfo = struct {
+    /// Milliseconds since the process started.
+    elapsed_ms: u64,
+    /// Milliseconds of CPU time spent in the process and in the kernel.
+    user_ms: ?u64,
+    system_ms: ?u64,
+    /// Resident memory now, in bytes. Only on macOS and Windows: elsewhere
+    /// `stats().committed.current` is the closest.
+    current_rss: ?usize,
+    /// The most resident memory at any time, in bytes.
+    peak_rss: ?usize,
+    /// Page faults: on Windows all, elsewhere only those that read from disk.
+    page_faults: ?u64,
+};
+
+pub fn processInfo() ProcessInfo {
+    const builtin = @import("builtin");
+    const os = builtin.os.tag;
+    const has_rusage = !(builtin.cpu.arch.isWasm() or os == .emscripten);
+    const has_rss = os.isDarwin() or os == .windows;
+
+    var elapsed: usize = 0;
+    var user: usize = 0;
+    var system: usize = 0;
+    var current_rss: usize = 0;
+    var peak_rss: usize = 0;
+    var faults: usize = 0;
+    c.mi_process_info(&elapsed, &user, &system, &current_rss, &peak_rss, null, null, &faults);
+    return .{
+        .elapsed_ms = elapsed,
+        .user_ms = if (has_rusage) user else null,
+        .system_ms = if (has_rusage) system else null,
+        .current_rss = if (has_rss) current_rss else null,
+        .peak_rss = if (has_rusage) peak_rss else null,
+        .page_faults = if (has_rusage) faults else null,
+    };
 }
 
 /// The version of the mimalloc built in, as `major * 10000 + minor * 100 + patch`.
