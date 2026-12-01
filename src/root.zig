@@ -98,10 +98,9 @@ fn free(_: *anyopaque, memory: []u8, _: Alignment, _: usize) void {
 /// A heap of its own, which `deinit` frees with everything in it.
 ///
 /// Like `std.heap.ArenaAllocator`, it is for allocations that die together,
-/// but its blocks can also be freed and resized one at a time, the memory
-/// they free is reused, and it is thread-safe: any thread can allocate from
-/// it and free into it. Blocks from it can be freed through any of this
-/// package's allocators, or with `free` in C.
+/// but its blocks can also be freed and resized one at a time, and the
+/// memory they free is reused. Blocks from it can be freed through any of
+/// this package's allocators, or with `free` in C.
 ///
 /// Its pages are separate from the default heap's and other heaps', so
 /// throwing it away does not leave holes in long-lived data.
